@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+
+# Mounted into containers read-only, never committed. Holds the device
+# inventories, which carry PLAINTEXT device SSH credentials. Ignored as a
+# directory so a new secret file added later is covered by default rather
+# than by remembering to.
+secrets/
+
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+node_modules/
+.DS_Store

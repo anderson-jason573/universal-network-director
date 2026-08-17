@@ -1,0 +1,35 @@
+{
+  "_comment": [
+    "Hard denylist: guests that the write tools refuse to touch, checked",
+    "locally BEFORE any backend call. This is deliberately a separate control",
+    "from any approval gate in your MCP client -- it still holds if that gate is",
+    "misconfigured, or if a human approves something by accident.",
+    "",
+    "This file is meant to be TRACKED IN GIT. It started life as an env var in",
+    "an untracked .env, which meant the protection did not survive a fresh",
+    "clone and an empty list looked exactly like a populated one. A missing or",
+    "unparseable file now refuses EVERY guest write instead of silently",
+    "protecting nothing. An empty list is allowed but logs a loud warning.",
+    "",
+    "`host` is the label from list_hosts -- the <LABEL> in PROXMOX_<LABEL>_URL,",
+    "lowercased -- NOT the Proxmox node name.",
+    "`reason` is shown verbatim in the refusal, so write it for whoever hits it.",
+    "",
+    "The entries below are EXAMPLES. Replace them with your own before you point",
+    "this at anything you care about."
+  ],
+  "protected_vms": [
+    {
+      "host": "server1",
+      "vmid": 100,
+      "name": "example-mcp-host",
+      "reason": "EXAMPLE -- the VM this MCP server itself runs in; stopping or deleting it kills the thing issuing the call"
+    },
+    {
+      "host": "server1",
+      "vmid": 101,
+      "name": "example-production-vm",
+      "reason": "EXAMPLE -- production workload, not a lab box; never a valid target for an automated write"
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+services:
+  # NOTE (all four MCP servers): no `ports:` mapping on purpose. The Director
+  # reaches them over the compose network by service name, so publishing to the
+  # host is unnecessary -- and harmful: a published port lets anything that can
+  # reach this host call the MCP server DIRECTLY, bypassing the Director and
+  # therefore the human approval gate entirely (e.g. write_delete_vm with a
+  # full-admin Proxmox token). Keep them unpublished. To poke at one by hand,
+  # use `docker compose run --rm --no-deps <svc> ...`, which joins this network.
+  #
+  # Each server is its own public repo, built here straight from GitHub -- so a
+  # fresh clone of THIS repo plus `docker compose up --build` brings the whole
+  # stack up with nothing else to check out. To work on a server locally,
+  # replace its `build:` URL with a relative path to your checkout.
+  edgeconnect-mcp:
+    build: https://github.com/anderson-jason573/hpe-edgeconnect-mcp.git
+    environment:
+      - EDGECONNECT_BASE_URL=${EDGECONNECT_BASE_URL}
+      - EDGECONNECT_API_KEY=${EDGECONNECT_API_KEY}
+      # Lab Orchestrators often use a self-signed cert. Set to false in .env
+      # to skip TLS verification (lab-only); defaults to on (secure) when unset.
+      - EDGECONNECT_VERIFY_TLS=${EDGECONNECT_VERIFY_TLS:-true}
+    restart: unless-stopped
+
+  proxmox-mcp:
+    build: https://github.com/anderson-jason573/proxmox-ve-mcp.git
+    environment:
+      # One URL + API token per host, each with its own credentials. The
+      # var-name suffix is the `host` label (server1/server2). Add more with
+      # another PROXMOX_<LABEL>_URL / _TOKEN pair (and list it here).
+      - PROXMOX_SERVER1_URL=${PROXMOX_SERVER1_URL}
+      - PROXMOX_SERVER1_TOKEN=${PROXMOX_SERVER1_TOKEN}
+      - PROXMOX_SERVER2_URL=${PROXMOX_SERVER2_URL}
+      - PROXMOX_SERVER2_TOKEN=${PROXMOX_SERVER2_TOKEN}
+      # Lab hosts use self-signed certs -> set false in .env (defaults secure).
+      - PROXMOX_VERIFY_TLS=${PROXMOX_VERIFY_TLS:-true}
+      # Optional escape hatch only (label:vmid,...). ADDS to the tracked
+      # denylist below, never replaces it. Normally leave unset -- the list
+      # belongs in config/protected-vms.json so it survives a fresh clone.
+      - PROXMOX_PROTECTED_VMS=${PROXMOX_PROTECTED_VMS:-}
+    volumes:
+      # Hard denylist of guests write tools refuse to touch, checked before any
+      # backend call. Tracked in git (vmids are not secrets). If this mount is
+      # missing the server refuses EVERY guest write rather than silently
+      # protecting nothing. EDIT THIS FILE before pointing at real hosts.
+      - ./config/protected-vms.json:/app/config/protected-vms.json:ro
+    restart: unless-stopped
+
+  # The Junos gateway -- the whole Junos path.
+  #
+  # Named operational reads, each with its command fixed by us, plus the
+  # config-change path: preview -> human approval -> commit confirmed -> verify
+  # reachable -> confirm. There is deliberately NO free-form command tool, so
+  # every command that can reach a device is one we chose.
+  junos-gateway-mcp:
+    build: https://github.com/anderson-jason573/juniper-junos-mcp.git
+    volumes:
+      # Secret: PLAINTEXT device SSH credentials, read-only. You create this
+      # file -- see the Junos repo's README for the schema. It is gitignored
+      # here on purpose.
+      - ./secrets/juniper/devices.json:/app/config/devices.json:ro
+    environment:
+      # How long a preview stays applicable, in seconds (default 1800 = 30 min).
+      # After this the approval fails closed with "unknown or expired preview"
+      # and you re-preview against the box's current state.
+      - JUNOSGW_PREVIEW_TTL=${JUNOSGW_PREVIEW_TTL:-1800}
+    # The mounted secret is chmod 600 and owned by the host user, so the
+    # container must run as that uid to read it. Still non-root.
+    user: "1000:1000"
+    restart: unless-stopped
+
+  cisco-mcp:
+    build: https://github.com/anderson-jason573/cisco-iosxe-mcp.git
+    volumes:
+      # Secret: PLAINTEXT device SSH credentials, read-only. A DIFFERENT file
+      # from the Junos one on purpose -- separate containers holding separate
+      # credentials is the reason the servers are split at all, so a bug here
+      # cannot reach the SRX.
+      - ./secrets/cisco/devices.json:/app/config/devices.json:ro
+    environment:
+      # How long a preview stays applicable, in seconds (default 1800 = 30 min).
+      # After this the approval fails closed with "unknown or expired preview"
+      # and you re-preview against the device's current state.
+      - CISCO_PREVIEW_TTL=${CISCO_PREVIEW_TTL:-1800}
+    user: "1000:1000"
+    restart: unless-stopped
+
+  # The Director: the chat/LLM front end and the home of the approval gate.
+  # Named to keep it distinct from the EdgeConnect *Orchestrator*, which is
+  # HPE's SD-WAN controller and a completely different thing (see the
+  # edgeconnect-mcp service above -- that's what talks to it).
+  director:
+    build: ./director
+    ports:
+      - "8000:8000"
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-opus-5}
+      # Same-compose, same-host hop. Plain http is acceptable ONLY because
+      # both containers sit on this isolated internal network. The moment
+      # these run on separate hosts/segments, terminate TLS here (direct
+      # certs, or a reverse-proxy / service-mesh sidecar) and use https://.
+      - EDGECONNECT_MCP_URL=http://edgeconnect-mcp:8001/mcp
+      - PROXMOX_MCP_URL=http://proxmox-mcp:8002/mcp
+      - JUNOSGW_MCP_URL=http://junos-gateway-mcp:8003/mcp
+      - CISCO_MCP_URL=http://cisco-mcp:8004/mcp
+    depends_on:
+      - edgeconnect-mcp
+      - proxmox-mcp
+      - junos-gateway-mcp
+      - cisco-mcp
+    restart: unless-stopped
