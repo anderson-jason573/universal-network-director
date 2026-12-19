@@ -194,10 +194,9 @@ assumed rather than checked:
   event trail already emits typed blocks (text / table / diagram / approval) for
   a UI to render, and a loud LAB/LIVE banner is the first thing that UI should
   have.
-- **`edgeconnect_client.py` endpoint paths are illustrative.** They follow the
-  general shape of the Orchestrator API; check them against your Orchestrator
-  version's docs before relying on them. Exact paths and payloads vary by
-  release.
+- **EdgeConnect paths can vary by release.** They were checked against
+  Orchestrator 9.7.0. On another version, run the read-only `test_client.py` in
+  `hpe-edgeconnect-mcp` before relying on them.
 - **Run every hop over TLS.** The only plain-HTTP hop baked into the compose
   file is Director → MCP servers, and it is acceptable *only* because both sit
   on one isolated internal network. Move it to https the moment those containers
